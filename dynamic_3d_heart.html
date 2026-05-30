@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dynamic 3D Heart</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(255, 67, 119, 0.22), transparent 28%),
+        radial-gradient(circle at 25% 20%, rgba(92, 189, 255, 0.16), transparent 22%),
+        linear-gradient(135deg, #090a16 0%, #151127 47%, #080913 100%);
+      color: #fff;
+      font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+
+    .caption {
+      position: fixed;
+      left: 50%;
+      bottom: 30px;
+      transform: translateX(-50%);
+      width: min(520px, calc(100vw - 36px));
+      padding: 14px 18px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 8px;
+      background: rgba(9, 10, 22, 0.42);
+      backdrop-filter: blur(12px);
+      text-align: center;
+      letter-spacing: 0;
+      box-shadow: 0 14px 45px rgba(0, 0, 0, 0.28);
+      user-select: none;
+      pointer-events: none;
+    }
+
+    .caption strong {
+      display: block;
+      margin-bottom: 4px;
+      font-size: clamp(18px, 3vw, 28px);
+      font-weight: 700;
+    }
+
+    .caption span {
+      display: block;
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.72);
+    }
+
+    .density-button {
+      position: fixed;
+      top: max(16px, env(safe-area-inset-top));
+      right: 16px;
+      min-width: 44px;
+      min-height: 44px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 8px;
+      background: rgba(15, 16, 32, 0.58);
+      color: #fff;
+      font: 700 13px/1 "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+      touch-action: manipulation;
+    }
+
+    @media (max-width: 640px) {
+      .caption {
+        bottom: max(14px, env(safe-area-inset-bottom));
+        width: min(360px, calc(100vw - 24px));
+        padding: 10px 12px;
+      }
+
+      .caption strong {
+        margin-bottom: 2px;
+        font-size: 18px;
+      }
+
+      .caption span {
+        font-size: 12px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="heart"></canvas>
+  <button class="density-button" id="densityButton" type="button">HD</button>
+  <div class="caption">
+    <strong>Dynamic 3D Heart</strong>
+    <span>&#25302;&#25341;&#26059;&#36716;&#35270;&#35282;&#65292;&#28857;&#20987; HD &#20999;&#25442;&#31890;&#23376;&#23494;&#24230;</span>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("heart");
+    const densityButton = document.getElementById("densityButton");
+    const ctx = canvas.getContext("2d");
+    const isTouchDevice = navigator.maxTouchPoints > 0 || matchMedia("(pointer: coarse)").matches;
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+    let densityMode = 0;
+    let points = [];
+    let stars = [];
+    let pointerDown = false;
+    let lastX = 0;
+    let lastY = 0;
+    let userRotX = -0.18;
+    let userRotY = 0.18;
+    let targetRotX = userRotX;
+    let targetRotY = userRotY;
+    let lastFrameTime = 0;
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1 : 1.25);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      createStars();
+    }
+
+    function createStars() {
+      const count = Math.floor(Math.min(90, Math.max(36, width * height / 26000)));
+      stars = Array.from({ length: count }, () => ({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        z: Math.random() * 0.8 + 0.2,
+        r: Math.random() * 1.5 + 0.4,
+        phase: Math.random() * Math.PI * 2
+      }));
+    }
+
+    function heartPosition(t, layer, totalLayers) {
+      const x = 16 * Math.pow(Math.sin(t), 3);
+      const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+      const zRatio = totalLayers <= 1 ? 0 : (layer / (totalLayers - 1)) * 2 - 1;
+      const depthScale = Math.sqrt(Math.max(0, 1 - zRatio * zRatio));
+      const squeeze = 0.18 + depthScale * 0.82;
+
+      return {
+        x: x * squeeze,
+        y: -y * squeeze,
+        z: zRatio * 10.5,
+        hueShift: (zRatio + 1) * 0.5
+      };
+    }
+
+    function buildHeart() {
+      const ringCount = densityMode === 1 ? (isTouchDevice ? 36 : 44) : (isTouchDevice ? 22 : 28);
+      const layerCount = densityMode === 1 ? (isTouchDevice ? 18 : 22) : (isTouchDevice ? 11 : 14);
+      const next = [];
+
+      for (let layer = 0; layer < layerCount; layer += 1) {
+        for (let i = 0; i < ringCount; i += 1) {
+          const t = (i / ringCount) * Math.PI * 2;
+          const p = heartPosition(t, layer, layerCount);
+          next.push({
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            baseSize: 1.4 + Math.random() * 1.7,
+            phase: Math.random() * Math.PI * 2,
+            hueShift: p.hueShift
+          });
+        }
+      }
+
+      const fillCount = densityMode === 1 ? (isTouchDevice ? 180 : 280) : (isTouchDevice ? 70 : 120);
+      for (let i = 0; i < fillCount; i += 1) {
+        const t = Math.random() * Math.PI * 2;
+        const layer = Math.floor(Math.random() * layerCount);
+        const p = heartPosition(t, layer, layerCount);
+        const inside = Math.pow(Math.random(), 0.48);
+        next.push({
+          x: p.x * inside,
+          y: p.y * inside,
+          z: p.z * inside,
+          baseSize: 0.9 + Math.random() * 1.5,
+          phase: Math.random() * Math.PI * 2,
+          hueShift: p.hueShift
+        });
+      }
+
+      points = next;
+    }
+
+    function rotate(point, rx, ry, rz) {
+      let { x, y, z } = point;
+
+      let cy = Math.cos(rx);
+      let sy = Math.sin(rx);
+      let y1 = y * cy - z * sy;
+      let z1 = y * sy + z * cy;
+      y = y1;
+      z = z1;
+
+      cy = Math.cos(ry);
+      sy = Math.sin(ry);
+      let x1 = x * cy + z * sy;
+      z1 = -x * sy + z * cy;
+      x = x1;
+      z = z1;
+
+      cy = Math.cos(rz);
+      sy = Math.sin(rz);
+      x1 = x * cy - y * sy;
+      y1 = x * sy + y * cy;
+
+      return { x: x1, y: y1, z };
+    }
+
+    function drawStars(time) {
+      for (const star of stars) {
+        const pulse = 0.45 + Math.sin(time * 0.0018 + star.phase) * 0.35;
+        ctx.beginPath();
+        ctx.fillStyle = `rgba(196, 222, 255, ${0.12 + pulse * 0.38})`;
+        ctx.arc(star.x, star.y, star.r * star.z, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function render(time) {
+      const frameGap = isTouchDevice ? 30 : 22;
+      if (time - lastFrameTime < frameGap) {
+        requestAnimationFrame(render);
+        return;
+      }
+      lastFrameTime = time;
+
+      ctx.clearRect(0, 0, width, height);
+      drawStars(time);
+
+      userRotX += (targetRotX - userRotX) * 0.08;
+      userRotY += (targetRotY - userRotY) * 0.08;
+
+      const cx = width / 2;
+      const cy = height / 2 - Math.min(42, height * 0.05);
+      const scale = Math.min(width, height) / 42;
+      const breathe = 1 + Math.sin(time * 0.003) * 0.055;
+      const autoY = time * 0.00035;
+      const autoZ = Math.sin(time * 0.00022) * 0.08;
+      const projection = 560;
+
+      const projected = [];
+      for (const point of points) {
+        const flutter = Math.sin(time * 0.0024 + point.phase) * 0.22;
+        const moved = {
+          x: point.x * breathe,
+          y: point.y * breathe + flutter,
+          z: point.z * breathe
+        };
+        const rotated = rotate(moved, userRotX, userRotY + autoY, autoZ);
+        const perspective = projection / (projection - rotated.z * scale);
+
+        projected.push({
+          x: cx + rotated.x * scale * perspective,
+          y: cy + rotated.y * scale * perspective,
+          z: rotated.z,
+          size: point.baseSize * perspective * (0.85 + breathe * 0.18),
+          hueShift: point.hueShift,
+          phase: point.phase
+        });
+      }
+
+      const glow = ctx.createRadialGradient(cx, cy, 20, cx, cy, Math.min(width, height) * 0.42);
+      glow.addColorStop(0, `rgba(255, 45, 99, ${0.17 + Math.sin(time * 0.003) * 0.04})`);
+      glow.addColorStop(0.45, "rgba(255, 45, 99, 0.05)");
+      glow.addColorStop(1, "rgba(255, 45, 99, 0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, width, height);
+
+      ctx.globalCompositeOperation = "lighter";
+      ctx.shadowBlur = 0;
+      for (const point of projected) {
+        const depth = (point.z + 16) / 32;
+        const alpha = 0.34 + depth * 0.48;
+        const hue = 338 + point.hueShift * 25 + Math.sin(time * 0.0015 + point.phase) * 5;
+        const radius = Math.max(0.35, point.size);
+
+        ctx.beginPath();
+        ctx.fillStyle = `hsla(${hue}, 96%, ${60 + depth * 16}%, ${alpha})`;
+        ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalCompositeOperation = "source-over";
+
+      requestAnimationFrame(render);
+    }
+
+    canvas.addEventListener("pointerdown", (event) => {
+      pointerDown = true;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      canvas.setPointerCapture(event.pointerId);
+    });
+
+    canvas.addEventListener("pointermove", (event) => {
+      if (!pointerDown) return;
+      const dx = event.clientX - lastX;
+      const dy = event.clientY - lastY;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      targetRotY += dx * 0.006;
+      targetRotX += dy * 0.006;
+      targetRotX = Math.max(-1.25, Math.min(1.25, targetRotX));
+    });
+
+    function stopDrag(event) {
+      pointerDown = false;
+      if (canvas.hasPointerCapture(event.pointerId)) {
+        canvas.releasePointerCapture(event.pointerId);
+      }
+    }
+
+    canvas.addEventListener("pointerup", stopDrag);
+    canvas.addEventListener("pointercancel", stopDrag);
+
+    function toggleDensity() {
+      densityMode = densityMode === 1 ? 0 : 1;
+      densityButton.textContent = densityMode === 1 ? "SD" : "HD";
+      buildHeart();
+    }
+
+    canvas.addEventListener("dblclick", () => {
+      toggleDensity();
+    });
+    densityButton.addEventListener("click", toggleDensity);
+
+    window.addEventListener("resize", resize);
+
+    resize();
+    buildHeart();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
